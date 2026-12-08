@@ -16,7 +16,8 @@ env:
 jobs:
   test:
     name: Tests
-    runs-on: ubuntu-latest
+    # ubuntu-26.04 ships a libmysqlclient that diesel 2.2's mysqlclient-sys 0.4 cannot bind.
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
