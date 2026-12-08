@@ -11,8 +11,27 @@ use diesel::{Connection, MysqlConnection, RunQueryDsl};
 
 pub fn establish_connection(config: Config) -> MysqlConnection {
     let database_url = config.db_url;
-    MysqlConnection::establish(&database_url)
-        .unwrap_or_else(|_| panic!("Error connecting to {}", database_url))
+    MysqlConnection::establish(&database_url).unwrap_or_else(|e| {
+        panic!(
+            "Error connecting to {}: {}",
+            redact_password(&database_url),
+            e
+        )
+    })
+}
+
+/// Replaces the password of a `scheme://user:password@host` URL with `***`.
+pub fn redact_password(url: &str) -> String {
+    let Some(scheme_end) = url.find("://").map(|i| i + 3) else {
+        return url.to_string();
+    };
+    let Some(at) = url[scheme_end..].rfind('@').map(|i| scheme_end + i) else {
+        return url.to_string();
+    };
+    match url[scheme_end..at].find(':') {
+        Some(colon) => format!("{}:***{}", &url[..scheme_end + colon], &url[at..]),
+        None => url.to_string(),
+    }
 }
 
 pub fn set_last_update(
@@ -61,6 +80,50 @@ pub fn establish_test_connection() -> MysqlConnection {
     let database_url = env::var("DATABASE_URL_TEST")
         .or_else(|_| env::var("DATABASE_URL"))
         .expect("DATABASE_URL_TEST or DATABASE_URL must be set for tests");
-    MysqlConnection::establish(&database_url)
-        .unwrap_or_else(|_| panic!("Error connecting to test database {}", database_url))
+    MysqlConnection::establish(&database_url).unwrap_or_else(|e| {
+        panic!(
+            "Error connecting to test database {}: {}",
+            redact_password(&database_url),
+            e
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    mod redact_password {
+        use super::super::redact_password;
+
+        #[test]
+        fn hides_the_password() {
+            assert_eq!(
+                redact_password("mysql://root:s3cr3t@mariadb:3306/cells"),
+                "mysql://root:***@mariadb:3306/cells"
+            );
+        }
+
+        #[test]
+        fn hides_a_password_that_contains_an_at_sign() {
+            assert_eq!(
+                redact_password("mysql://root:p@ss@mariadb:3306/cells"),
+                "mysql://root:***@mariadb:3306/cells"
+            );
+        }
+
+        #[test]
+        fn keeps_a_url_without_password() {
+            assert_eq!(
+                redact_password("mysql://root@127.0.0.1:3306/cells"),
+                "mysql://root@127.0.0.1:3306/cells"
+            );
+        }
+
+        #[test]
+        fn keeps_a_url_without_credentials() {
+            assert_eq!(
+                redact_password("mysql://mariadb:3306/cells"),
+                "mysql://mariadb:3306/cells"
+            );
+        }
+    }
 }
